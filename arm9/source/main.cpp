@@ -40,14 +40,16 @@
 #include "main.h"
 #include "C64.h"
 #include "Display.h"
+#include "MacroMode.h"
 #include "mainmenu.h"
 #include "intro.h"
 #include "printf.h"
 #include <nds.h>
+#include <fat.h>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
-extern int init_graphics(void);
+extern void init_graphics(void);
 
 extern void InterruptHandler(void);
 
@@ -55,7 +57,6 @@ extern void InterruptHandler(void);
 C64 *TheC64 = NULL;     // Global C64 object
 void intro_logo(void);
 extern void init_maxmod(void);
-extern void ShowKeyboard(void);
 extern void BottomScreenMainMenu(void);
 
 #define KERNAL_ROM_FILE "kernal.rom"
@@ -113,6 +114,11 @@ void Frodo::load_rom_files()
     if (roms_loaded != 4)
     {
         BottomScreenMainMenu();
+        if (macroMode)
+        {
+            swiWaitForVBlank();
+            lcdMainOnTop();
+        }
 
         DSPrint(0,5, 0, (char*) "ONE OR MORE BIOS ROMS NOT FOUND ");
         DSPrint(0,7, 0, (char*) "THIS EMULATOR REQUIRES ORIGINAL ");
@@ -138,10 +144,24 @@ int main(int argc, char **argv)
 
     defaultExceptionHandler();
 
-    intro_logo();
-
-    if (!init_graphics())
+    if (!fatInitDefault())
+    {
+        lcdMainOnTop();
+        consoleDemoInit();
+        iprintf("Unable to initialize media device!\nPress B to quit.");
+        do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & KEY_B));
         return 0;
+    }
+
+    LoadMacroMode();
+    if (macroMode)
+    {
+        powerOff(PM_BACKLIGHT_TOP);
+        lcdMainOnBottom();
+    }
+
+    intro_logo();
+    init_graphics();
 
     srand(time(NULL));
 
@@ -213,6 +233,9 @@ void Frodo::ReadyToRun(void)
     TheC64 = new C64;
 
     load_rom_files();
+
+    // ArgvReceived currently sets the media directory. Startup opens at BASIC.
+    if (macroMode) ShowMacroKeyboard();
 
     TheC64->Run();
     delete TheC64;

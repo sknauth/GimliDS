@@ -56,7 +56,7 @@ public:
     void DisplayStatusLine(int speed);
     void KeyPress(int key, uint8 *key_matrix, uint8 *rev_matrix);
     void KeyRelease(int key, uint8 *key_matrix, uint8 *rev_matrix);
-    void PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joystick);
+    void PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys);
     void InitColors(uint8 *colors);
     void NewPrefs(DrivePrefs *prefs);
     void IssueKeypress(uint8 row, uint8 col, uint8 *key_matrix, uint8 *rev_matrix);
@@ -74,5 +74,6 @@ extern u8 dampen_drive_led;
 extern int8 currentBrightness;
 extern uint16 dimDampen;
 extern void toggle_zoom(void);
+extern void ShowMacroKeyboard(void);
 
 #endif

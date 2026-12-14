@@ -47,6 +47,7 @@
 #include "REU.h"
 #include "1541gcr.h"
 #include "Display.h"
+#include "MacroMode.h"
 #include "Cartridge.h"
 #include "mainmenu.h"
 #include "diskmenu.h"
@@ -119,9 +120,6 @@ C64::C64()
 
     // Initialize main C64 memory
     InitMemory();
-
-    // Clear joykey
-    joykey = 0xff;
 
     // System-dependent things
     c64_ctor2();
@@ -1041,13 +1039,13 @@ ITCM_CODE void C64::VBlank(bool draw_frame)
     static int frames=0;
     static int frames_per_sec=0;
 
-    scanKeys();
     kbd_buf_update(this);
 
-    TheDisplay->PollKeyboard(TheCIA1->KeyMatrix, TheCIA1->RevMatrix, &joykey);
+    u32 keys;
+    TheDisplay->PollKeyboard(TheCIA1->KeyMatrix, TheCIA1->RevMatrix, keys);
 
-    TheCIA1->Joystick1 = poll_joystick(0);
-    TheCIA1->Joystick2 = poll_joystick(1);
+    TheCIA1->Joystick1 = poll_joystick(0, keys);
+    TheCIA1->Joystick2 = poll_joystick(1, keys);
 
     TheCIA1->CountTOD();
     TheCIA2->CountTOD();
@@ -1105,7 +1103,7 @@ u8 slide_n_glide_key_right = 0;
 
 u8 zoom_dampen = 0;
 
-uint8 C64::poll_joystick(int port)
+uint8 C64::poll_joystick(int port, u32 keys)
 {
     uint8 j = 0xff;
 
@@ -1119,8 +1117,6 @@ uint8 C64::poll_joystick(int port)
         TheDisplay->KeyRelease(MATRIX(0,1), TheCIA1->KeyMatrix, TheCIA1->RevMatrix);
         retkey=0;
     }
-
-    u32 keys= keysHeld();
 
     u8 joy_up    = 0;
     u8 joy_down  = 0;
@@ -1430,6 +1426,7 @@ void C64::InsertCart(char *filename)
 	}
     else
     {
+        if (macroMode) ShowMacroKeyboard();
         DSPrint(0, 0, 0, (char*)errBuffer);
         WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
         WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;

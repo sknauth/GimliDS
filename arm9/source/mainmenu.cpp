@@ -32,6 +32,7 @@
 #include "mainmenu_bg.h"
 #include "1541d64.h"
 #include "Display.h"
+#include "MacroMode.h"
 #include "lzav.h"
 #include "printf.h"
 
@@ -96,6 +97,12 @@ MainMenu_t main_menu =
 
 static MainMenu_t *menu = &main_menu;
 
+static u8 MainMenuAction(u8 row)
+{
+    const u8 action = menu->menulist[row].menu_action;
+    return macroMode && action == MENU_ACTION_LCD_SWAP ? MENU_ACTION_SKIP : action;
+}
+
 // -------------------------------------------------------
 // Show the Main Menu text - highlight the selected row.
 // -------------------------------------------------------
@@ -120,7 +127,8 @@ void MainMenuShow(bool bClearScreen, u8 sel)
     // And display all of the menu items
     while (menu->menulist[main_menu_items].menu_action != MENU_ACTION_END)
     {
-        DSPrint(16-(strlen(menu->menulist[main_menu_items].menu_string)/2), menu->start_row+2+main_menu_items, (main_menu_items == sel) ? 2:0, menu->menulist[main_menu_items].menu_string);
+        if (MainMenuAction(main_menu_items) != MENU_ACTION_SKIP)
+            DSPrint(16-(strlen(menu->menulist[main_menu_items].menu_string)/2), menu->start_row+2+main_menu_items, (main_menu_items == sel) ? 2:0, menu->menulist[main_menu_items].menu_string);
         main_menu_items++;
     }
 }
@@ -161,7 +169,7 @@ u8 MainMenu(C64 *the_c64)
         if (nds_key & KEY_UP)
         {
             menuSelection = (menuSelection > 0) ? (menuSelection-1):(main_menu_items-1);
-            while (menu->menulist[menuSelection].menu_action == MENU_ACTION_SKIP)
+            while (MainMenuAction(menuSelection) == MENU_ACTION_SKIP)
             {
                 menuSelection = (menuSelection > 0) ? (menuSelection-1):(main_menu_items-1);
             }
@@ -170,7 +178,7 @@ u8 MainMenu(C64 *the_c64)
         if (nds_key & KEY_DOWN)
         {
             menuSelection = (menuSelection+1) % main_menu_items;
-            while (menu->menulist[menuSelection].menu_action == MENU_ACTION_SKIP)
+            while (MainMenuAction(menuSelection) == MENU_ACTION_SKIP)
             {
                 menuSelection = (menuSelection+1) % main_menu_items;
             }
@@ -182,7 +190,7 @@ u8 MainMenu(C64 *the_c64)
         }
         else if (nds_key & KEY_A)    // User has picked a menu item... let's see what it is!
         {
-            switch(menu->menulist[menuSelection].menu_action)
+            switch(MainMenuAction(menuSelection))
             {
                 case MENU_ACTION_QUIT_EMU:
                     exit(0);

@@ -73,6 +73,7 @@ public:
     void Quit(void);
     void Pause(void);
     void Resume(void);
+    bool IsPaused() const { return have_a_break; }
     void Reset(void);
     void NMI(void);
     void VBlank(bool draw_frame);
@@ -124,12 +125,10 @@ private:
     void c64_ctor1(void);
     void c64_ctor2(void);
     void c64_dtor(void);
-    uint8 poll_joystick(int port);
+    uint8 poll_joystick(int port, u32 keys);
     void main_loop(void);
 
     bool have_a_break;      // Emulation thread shall pause
-
-    uint8 joykey;           // Joystick keyboard emulation mask value
 
     uint8 orig_kernal_1d84, // Original contents of kernal locations $1d84 and $1d85
           orig_kernal_1d85; // (for undoing the Fast Reset patch)

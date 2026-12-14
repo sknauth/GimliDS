@@ -38,6 +38,7 @@
 #include "sysdeps.h"
 
 #include "Display.h"
+#include "MacroMode.h"
 #include "main.h"
 #include "IEC.h"
 #include "C64.h"
@@ -151,7 +152,6 @@ void C64Display::UpdateLEDs(int l0, int l1)
 #include "VIC.h"
 
 #include <nds.h>
-#include <fat.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -206,6 +206,7 @@ static int m_Mode=KB_SHIFT;
 extern u8 col, row; // console cursor position
 
 static int keystate[256];
+static u32 blockedMacroKeys = 0;
 
 extern u8 MainMenu(C64 *the_c64);
 void show_joysticks(void);
@@ -246,6 +247,17 @@ void ShowKeyboard(void)
     show_joysticks();
     show_shift_key();
     show_cartstatus();
+}
+
+void ShowMacroKeyboard(void)
+{
+    if (!bKeyboardShowing) ShowKeyboard();
+    currentBrightness = 0;
+    dimDampen = 0;
+    setBrightness(2, 0);
+    swiWaitForVBlank();
+    lcdMainOnTop();
+    blockedMacroKeys |= keysCurrent() & KEY_TOUCH;
 }
 
 
@@ -421,7 +433,7 @@ __attribute__ ((noinline)) void toggle_zoom(void)
   }
 }
 
-int init_graphics(void)
+void init_graphics(void)
 {
     //set the mode for 2 text layers and two extended background layers
     powerOn(POWER_ALL_2D);
@@ -450,12 +462,6 @@ int init_graphics(void)
     REG_BG0CNT_SUB = BG_MAP_BASE(31);
     BG_PALETTE_SUB[255] = RGB15(31,31,31);
 
-    if (!fatInitDefault())
-    {
-        iprintf("Unable to initialize media device!");
-        return -1;
-    }
-
     chdir("/roms");
     chdir("c64");
 
@@ -478,8 +484,6 @@ int init_graphics(void)
     SetYtrigger(190); //trigger 2 lines before vsync
     irqSet(IRQ_VBLANK, vblankDS);
     irqEnable(IRQ_VBLANK);
-
-    return TRUE;
 }
 
 static inline void copy_ldm_352(void *dst, const void *src)   // 11 x 32 bytes
@@ -680,6 +684,7 @@ void C64Display::KeyRelease(int key, uint8 *key_matrix, uint8 *rev_matrix) {
  */
 int c64_key=-1;
 int lastc64key=-1;
+static int lastTouchKey = -1;
 bool m_tpActive=false;
 touchPosition m_tp;
 
@@ -692,7 +697,7 @@ void C64Display::IssueKeypress(uint8 row, uint8 col, uint8 *key_matrix, uint8 *r
 
 int bDelayLoadPRG = 0;
 int bDelayLoadCRT = 0;
-void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joystick)
+void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
 {
     // For PRG files, we wait about half-a-sec before loading in the program...
     if (bDelayLoadPRG)
@@ -726,18 +731,64 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
     }
 
     scanKeys();
-
-    if ((lastc64key >-1) && ((keysCurrent() & KEY_TOUCH) == 0))
+    keys = keysHeld();
+    int &touchKey = macroMode ? lastTouchKey : lastc64key;
+    if (macroMode)
     {
-        KeyRelease(lastc64key, key_matrix, rev_matrix);
+        const u32 held = keys;
+        blockedMacroKeys &= held;
+        keys &= ~blockedMacroKeys;
+        constexpr u32 toggle = KEY_L | KEY_START;
+        const bool togglePressed = (held & ~KEY_TOUCH) == toggle &&
+                                   (keysDown() & keys & KEY_START);
+
+        // Reserve START until it is released, even if L is released first
+        // or other held buttons prevent the display switch.
+        if ((held & toggle) == toggle)
+        {
+            blockedMacroKeys |= KEY_START;
+            keys &= ~KEY_START;
+        }
+
+        if (togglePressed)
+        {
+            blockedMacroKeys |= held & KEY_TOUCH;
+            keys = 0;
+            for (int key = 0; key < 256; ++key)
+                KeyRelease(key, key_matrix, rev_matrix);
+            lastTouchKey = lastc64key = -1;
+            m_tpActive = false;
+
+            if (bKeyboardShowing)
+            {
+                bKeyboardShowing = 0;
+                swiWaitForVBlank();
+                lcdMainOnBottom();
+            }
+            else ShowMacroKeyboard();
+            return;
+        }
+
+        // Physical key mappings can update the native matrix while touch is held.
+        // Release their last key independently of the stylus.
+        if (lastc64key >= 0)
+        {
+            KeyRelease(lastc64key, key_matrix, rev_matrix);
+            lastc64key = -1;
+        }
+        if (!bKeyboardShowing) keys &= ~KEY_TOUCH;
     }
 
-    if ((keysCurrent() & KEY_TOUCH) == 0)   // No touch screen... reset the flag
+    if (!(keys & KEY_TOUCH))
     {
+        if (touchKey >= 0)
+        {
+            KeyRelease(touchKey, key_matrix, rev_matrix);
+            touchKey = -1;
+        }
         m_tpActive = false;
     }
-    else
-    if ((m_tpActive == false) && (keysCurrent() & KEY_TOUCH))
+    else if (!m_tpActive)
     {
         currentBrightness = 0; dimDampen = 0;
         touchRead(&m_tp);
@@ -840,16 +891,17 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                 else if (tilex < 256) c = MAIN_MENU;
             }
 
+            const bool opensMenu = c == MAIN_MENU || c == INSERT_CART || c == MOUNT_DISK;
+            const bool resume = opensMenu && !TheC64->IsPaused();
+            if (resume) TheC64->Pause();
+
             if (c==MAIN_MENU)
             {
-                TheC64->Pause();
                 MainMenu(TheC64);
                 ShowKeyboard();
-                TheC64->Resume();
             }
             else if (c==INSERT_CART)
             {
-                TheC64->Pause();
                 u8 reload = mount_cart(TheC64);
                 ShowKeyboard();
                 if ((reload == 1) || (reload == 2))
@@ -884,11 +936,9 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                     TheC64->Reset();
                     cart_in = 0;
                 }
-                TheC64->Resume();
             }
             else if (c==MOUNT_DISK)
             {
-                TheC64->Pause();
                 u8 reload = mount_disk(TheC64);
                 ShowKeyboard();
 
@@ -913,8 +963,6 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                         TheC64->Reset();
                     }
                 }
-                TheC64->Resume();
-
                 if (reload & 0x80)
                 {
                     kbd_buf_feed("\rLOAD\"*\",8,1\rRUN\r");
@@ -925,17 +973,28 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                mmEffect(SFX_KEYCLICK);  // Play short key click for feedback...
             }
 
+            if (resume) TheC64->Resume();
+            if (opensMenu)
+            {
+                if (macroMode)
+                {
+                    blockedMacroKeys |= keysCurrent();
+                    keys = 0;
+                }
+                return;
+            }
+
             if(c==RET) // Return
             {
                 c64_key = MATRIX(0,1);
                 KeyPress(c64_key, key_matrix, rev_matrix);
-                lastc64key=c64_key;
+                touchKey=c64_key;
             } else
             if(c==BSP) // Backspace
             {
                 c64_key = MATRIX(0,0);
                 KeyPress(c64_key, key_matrix, rev_matrix);
-                lastc64key=c64_key;
+                touchKey=c64_key;
 
             } else
             if(c==RUN)
@@ -943,7 +1002,7 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                 mmEffect(SFX_KEYCLICK);  // Play short key click for feedback...
                 c64_key = MATRIX(7,7);
                 KeyPress(c64_key, key_matrix, rev_matrix);
-                lastc64key=c64_key;
+                touchKey=c64_key;
 
             } else
             if(c==SLK || c==SHF)
@@ -1046,7 +1105,7 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, uint8 *joyst
                         c64_key = c64_key | 0x80;
                     }
                     KeyPress(c64_key, key_matrix, rev_matrix);
-                    lastc64key=c64_key;
+                    touchKey=c64_key;
 
                     if (left_arrow)
                     {
