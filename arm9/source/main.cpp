@@ -179,7 +179,7 @@ int main(int argc, char **argv)
 
     delete the_app;
 
-    return (1);
+    return 0;
 }
 
 

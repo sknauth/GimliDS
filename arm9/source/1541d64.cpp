@@ -165,6 +165,7 @@ bool ImageDrive::change_image(const char *path)
 {
     // Close old image file
     close_image();
+    write_failed = false;
 
     // Open new image file (try write access first, then read-only)
     write_protected = false;
@@ -682,7 +683,10 @@ uint8 ImageDrive::Close(int channel)
                     goto free;
 
                 // Close write file in directory
-                read_sector(ch[channel].dir_track, ch[channel].dir_sector, dir);
+                if (!read_sector(ch[channel].dir_track, ch[channel].dir_sector, dir)) {
+                    write_failed = true;
+                    goto free;
+                }
                 uint8 *de = dir + DIR_ENTRIES + ch[channel].entry * SIZEOF_DE;
                 de[DE_TYPE] |= 0x80;
                 de[DE_NUM_BLOCKS_L] = ch[channel].num_blocks & 0xff;
@@ -1337,22 +1341,10 @@ static int write_sector(FILE *f, const image_file_desc &desc, int track, int sec
     if (f == NULL)
         return ERR_NOTREADY;
 
-    fseek(f, offset, SEEK_SET);
-
-    // Is the disk writable?
-    if (myConfig.diskFlash & 0x02)
-    {
-        if (fwrite(buffer, 1, 256, f) != 256)
-        {
-            return ERR_WRITE25;
-        }
-        else
-        {
-            fflush(f);           // Flush the C library's internal user-space buffers
-            fsync(fileno(f));    // Flush the kernel/OS buffers and commit to physical storage            
-            return ERR_OK;
-        }
-    } else return ERR_WRITE25;
+    if (!(myConfig.diskFlash & 0x02)) return ERR_WRITE25;
+    if (fseek(f, offset, SEEK_SET) != 0 || fwrite(buffer, 1, 256, f) != 256 ||
+        fflush(f) != 0 || fsync(fileno(f)) != 0) return ERR_WRITE25;
+    return ERR_OK;
 }
 
 // Read sector and set error message, returns false on error
@@ -1364,30 +1356,45 @@ bool ImageDrive::read_sector(int track, int sector, uint8 *buffer)
     return error == ERR_OK;
 }
 
+DiskQuitStatus ImageDrive::FlushPendingWrites()
+{
+    if (!the_file || write_protected) return DiskQuitStatus::Ready;
+    if (write_failed || ferror(the_file)) return DiskQuitStatus::WriteFailed;
+    if (!(myConfig.diskFlash & 0x02)) return DiskQuitStatus::Ready;
+
+    // Let the guest finish its own file rather than closing a partial write in the destructor.
+    for (const channel_desc &channel : ch) {
+        if (channel.mode == CHMOD_FILE && channel.writing) return DiskQuitStatus::Busy;
+    }
+    if (bam_dirty) {
+        if (::write_sector(the_file, desc, DIR_TRACK, 0, bam) != ERR_OK)
+            return DiskQuitStatus::WriteFailed;
+        bam_dirty = false;
+    }
+    if (fflush(the_file) != 0 || fsync(fileno(the_file)) != 0) return DiskQuitStatus::WriteFailed;
+    return DiskQuitStatus::Ready;
+}
+
 // Write sector and set error message, returns false on error
 bool ImageDrive::write_sector(int track, int sector, uint8 *buffer)
 {
     int error = ::write_sector(the_file, desc, track, sector, buffer);
-    if (error)
+    if (error) {
         set_error(error, track, sector);
+        if (error == ERR_WRITE25 && !write_protected && (myConfig.diskFlash & 0x02))
+            write_failed = true;
+    }
     return error == ERR_OK;
 }
 
 // Write error info back to image file
-static void write_back_error_info(FILE *f, const image_file_desc &desc)
+static bool write_back_error_info(FILE *f, const image_file_desc &desc)
 {
-    if (desc.type == TYPE_D64 && desc.has_error_info)
-    {
-        int num_sectors = desc.num_tracks == 40 ? NUM_SECTORS_40 : NUM_SECTORS_35;
-        fseek(f, num_sectors * 256, SEEK_SET);
-        if (myConfig.diskFlash & 0x02)
-        {
-            fwrite(desc.error_info, num_sectors, 1, f);
-            fflush(f);           // Flush the C library's internal user-space buffers
-            fsync(fileno(f));    // Flush the kernel/OS buffers and commit to physical storage            
-            
-        }
-    }
+    if (desc.type != TYPE_D64 || !desc.has_error_info) return true;
+    const int num_sectors = desc.num_tracks == 40 ? NUM_SECTORS_40 : NUM_SECTORS_35;
+    return fseek(f, num_sectors * 256, SEEK_SET) == 0 &&
+           fwrite(desc.error_info, num_sectors, 1, f) == 1 &&
+           fflush(f) == 0 && fsync(fileno(f)) == 0;
 }
 
 // Format disk image
@@ -1413,7 +1420,7 @@ static bool format_image(FILE *f, image_file_desc &desc, bool lowlevel, uint8 id
 
         // Clear and write error info
         memset(desc.error_info, 1, sizeof(desc.error_info));
-        write_back_error_info(f, desc);
+        if (!write_back_error_info(f, desc)) return false;
 
         // Clear BAM
         memset(p, 0, 256);
@@ -1764,7 +1771,11 @@ void ImageDrive::new_cmd(const uint8 *name, int name_len, const uint8 *comma)
     }
 
     // Format disk image
-    format_image(the_file, desc, comma, id1, id2, name, name_len);
+    if (!format_image(the_file, desc, comma, id1, id2, name, name_len) && (myConfig.diskFlash & 0x02)) {
+        write_failed = true;
+        set_error(ERR_WRITE25);
+        return;
+    }
 
     // Re-read BAM
     read_sector(DIR_TRACK, 0, bam);

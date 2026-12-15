@@ -130,8 +130,21 @@ IEC::IEC(C64Display *display) : the_display(display)
 
 IEC::~IEC()
 {
-    for (int i=0; i<2; i++)
-        delete drive[i];
+    for (Drive *&mounted : drive) {
+        Drive *closing = mounted;
+        mounted = NULL; // The drive may update IEC LEDs during close.
+        delete closing;
+    }
+}
+
+DiskQuitStatus IEC::FlushPendingWrites()
+{
+    for (Drive *mounted : drive) {
+        if (!mounted) continue;
+        const auto status = mounted->FlushPendingWrites();
+        if (status != DiskQuitStatus::Ready) return status;
+    }
+    return DiskQuitStatus::Ready;
 }
 
 

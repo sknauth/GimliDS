@@ -5,9 +5,29 @@
 #include <string.h>
 
 bool macroMode = false;
+bool confirmQuit = false;
 
 namespace {
-enum class MacroSetting { Unset, Off, On };
+enum class Setting { Unset, Off, On };
+
+struct SettingValue {
+    Setting value = Setting::Unset;
+    bool seen = false;
+
+    void Read(const char *text, bool truncated, bool global)
+    {
+        // A repeated key is ambiguous regardless of the order of its values.
+        if (truncated || seen) value = Setting::Unset;
+        else if (strcmp(text, global ? "on" : "1") == 0) value = Setting::On;
+        else if (strcmp(text, global ? "off" : "0") == 0) value = Setting::Off;
+        seen = true;
+    }
+};
+
+struct Settings {
+    Setting macroMode = Setting::Unset;
+    Setting confirmQuit = Setting::Unset;
+};
 
 char *Trim(char *text)
 {
@@ -18,10 +38,10 @@ char *Trim(char *text)
     return text;
 }
 
-MacroSetting ReadMacroSetting(const char *path, bool global)
+Settings ReadSettings(const char *path, bool global)
 {
     FILE *file = fopen(path, "r");
-    if (!file) return MacroSetting::Unset;
+    if (!file) return {};
 
     const char *section = global ? "[global]" : "[SRLOADER]";
     const char *key = global ? "macro_mode" : "MACRO_MODE";
@@ -29,8 +49,8 @@ MacroSetting ReadMacroSetting(const char *path, bool global)
     bool inMeta = false;
     bool versionSeen = false;
     bool validVersion = false;
-    bool settingSeen = false;
-    MacroSetting setting = MacroSetting::Unset;
+    SettingValue macro;
+    SettingValue quit;
 
     char line[512];
     bool firstLine = true;
@@ -67,28 +87,27 @@ MacroSetting ReadMacroSetting(const char *path, bool global)
             validVersion = !truncated && !versionSeen && strcmp(value, "1") == 0;
             versionSeen = true;
         }
-        else if (inSettings && strcmp(name, key) == 0)
+        else if (inSettings)
         {
-            // A repeated key is ambiguous regardless of the order of its values.
-            if (truncated || settingSeen) setting = MacroSetting::Unset;
-            else if (strcmp(value, global ? "on" : "1") == 0) setting = MacroSetting::On;
-            else if (strcmp(value, global ? "off" : "0") == 0) setting = MacroSetting::Off;
-            settingSeen = true;
+            if (strcmp(name, key) == 0) macro.Read(value, truncated, global);
+            if (global && strcmp(name, "confirm_quit") == 0) quit.Read(value, truncated, true);
         }
     }
 
-    if (ferror(file) || (global && !validVersion)) setting = MacroSetting::Unset;
+    const bool valid = !ferror(file) && (!global || validVersion);
     fclose(file);
-    return setting;
+    if (!valid) return {};
+    return {macro.value, quit.value};
 }
 }
 
 void LoadMacroMode()
 {
     // Resolve both files on libfat's active device before GimliDS changes directory.
-    MacroSetting setting = ReadMacroSetting("/_nds/libmacro/settings.ini", true);
-    if (setting == MacroSetting::Unset)
-        setting = ReadMacroSetting("/_nds/TWiLightMenu/settings.ini", false);
+    Settings settings = ReadSettings("/_nds/libmacro/settings.ini", true);
+    if (settings.macroMode == Setting::Unset)
+        settings.macroMode = ReadSettings("/_nds/TWiLightMenu/settings.ini", false).macroMode;
 
-    macroMode = setting == MacroSetting::On;
+    macroMode = settings.macroMode == Setting::On;
+    confirmQuit = settings.confirmQuit == Setting::On;
 }

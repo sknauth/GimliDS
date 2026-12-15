@@ -49,6 +49,7 @@ constexpr unsigned MAX_NUM_HALFTRACKS = 84;
 
 class MOS6502_1541;
 class DrivePrefs;
+enum class DiskQuitStatus;
 struct Job1541State;
 
 
@@ -78,6 +79,7 @@ public:
 
 	void WriteSector();
 	void FormatTrack();
+	DiskQuitStatus FlushPendingWrites();
 
 private:
 	void open_image_file(const std::string & filepath);
@@ -123,6 +125,7 @@ private:
 
 	bool motor_on;				// Flag: Spindle motor on
 	bool write_protected;		// Flag: Disk write-protected
+	bool write_failed = false;
 	bool on_sync;				// Flag: Sync detected
 	bool byte_ready;			// Flag: GCR byte ready for reading
 };

@@ -33,6 +33,7 @@
 #include "1541d64.h"
 #include "Display.h"
 #include "MacroMode.h"
+#include "Quit.h"
 #include "lzav.h"
 #include "printf.h"
 
@@ -152,7 +153,8 @@ u8 MainMenu(C64 *the_c64)
   u8 menuSelection = 0;
   u8 retVal = 0;
 
-  while ((keysCurrent() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  while ((ReadMenuKeys() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  if (QuitAccepted()) return 0;
 
   // ------------------------------------------------------------------
   //Show the cassette menu background - we'll draw text on top of this
@@ -160,10 +162,10 @@ u8 MainMenu(C64 *the_c64)
   MainMenuShow(true, menuSelection);
 
   u8 bExitMenu = false;
-  while (true)
+  while (!QuitAccepted())
   {
     currentBrightness = 0; dimDampen = 0;
-    nds_key = keysCurrent();
+    nds_key = ReadMenuKeys();
     if (nds_key)
     {
         if (nds_key & KEY_UP)
@@ -193,7 +195,7 @@ u8 MainMenu(C64 *the_c64)
             switch(MainMenuAction(menuSelection))
             {
                 case MENU_ACTION_QUIT_EMU:
-                    exit(0);
+                    RequestQuit(*the_c64);
                     break;
 
                 case MENU_ACTION_RESET_EMU:
@@ -209,6 +211,7 @@ u8 MainMenu(C64 *the_c64)
                     {
                         u8 last_trueDrive = myConfig.trueDrive;
                         GimliDSGameOptions();
+                        if (QuitAccepted()) return 0;
                         if (last_trueDrive != myConfig.trueDrive) // Need to reload...
                         {
                             DrivePrefs *prefs = new DrivePrefs(TheDrivePrefs);
@@ -305,13 +308,15 @@ u8 MainMenu(C64 *the_c64)
             }
         }
 
+        if (QuitAccepted()) return 0;
         if (bExitMenu) break;
-        while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+        while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
         WAITVBL;WAITVBL;WAITVBL;
     }
   }
 
-  while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+  if (QuitAccepted()) return 0;
+  while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
   WAITVBL;WAITVBL;WAITVBL;
 
   return retVal;
@@ -801,22 +806,22 @@ void GimliDSGameOptions(void)
 
     idx=display_options_list(true);
     optionHighlighted = 0;
-    while (keysCurrent() != 0)
+    while (ReadMenuKeys() != 0)
     {
         currentBrightness = 0; dimDampen = 0;
         WAITVBL;
     }
 
     u8 opt_dampen = 0;
-    while (!bDone)
+    while (!bDone && !QuitAccepted())
     {
         currentBrightness = 0; dimDampen = 0;
-        keys_pressed = keysCurrent();
+        keys_pressed = ReadMenuKeys();
         if (keys_pressed != last_keys_pressed)
         {
             last_keys_pressed = keys_pressed;
             opt_dampen = 10;
-            if (keysCurrent() & KEY_UP) // Previous option
+            if (keys_pressed & KEY_UP) // Previous option
             {
                 sprintf(strBuf, " %-12s : %-14s", Option_Table[option_table][optionHighlighted].label, Option_Table[option_table][optionHighlighted].option[*(Option_Table[option_table][optionHighlighted].option_val)]);
                 DSPrint(1,4+optionHighlighted,0, strBuf);
@@ -824,7 +829,7 @@ void GimliDSGameOptions(void)
                 sprintf(strBuf, " %-12s : %-14s", Option_Table[option_table][optionHighlighted].label, Option_Table[option_table][optionHighlighted].option[*(Option_Table[option_table][optionHighlighted].option_val)]);
                 DSPrint(1,4+optionHighlighted,2, strBuf);
             }
-            if (keysCurrent() & KEY_DOWN) // Next option
+            if (keys_pressed & KEY_DOWN) // Next option
             {
                 sprintf(strBuf, " %-12s : %-14s", Option_Table[option_table][optionHighlighted].label, Option_Table[option_table][optionHighlighted].option[*(Option_Table[option_table][optionHighlighted].option_val)]);
                 DSPrint(1,4+optionHighlighted,0, strBuf);
@@ -833,13 +838,13 @@ void GimliDSGameOptions(void)
                 DSPrint(1,4+optionHighlighted,2, strBuf);
             }
 
-            if (keysCurrent() & KEY_RIGHT)  // Toggle option clockwise
+            if (keys_pressed & KEY_RIGHT)  // Toggle option clockwise
             {
                 *(Option_Table[option_table][optionHighlighted].option_val) = (*(Option_Table[option_table][optionHighlighted].option_val) + 1) % Option_Table[option_table][optionHighlighted].option_max;
                 sprintf(strBuf, " %-12s : %-14s", Option_Table[option_table][optionHighlighted].label, Option_Table[option_table][optionHighlighted].option[*(Option_Table[option_table][optionHighlighted].option_val)]);
                 DSPrint(1,4+optionHighlighted,2, strBuf);
             }
-            if (keysCurrent() & KEY_LEFT)  // Toggle option counterclockwise
+            if (keys_pressed & KEY_LEFT)  // Toggle option counterclockwise
             {
                 if ((*(Option_Table[option_table][optionHighlighted].option_val)) == 0)
                     *(Option_Table[option_table][optionHighlighted].option_val) = Option_Table[option_table][optionHighlighted].option_max -1;
@@ -848,16 +853,16 @@ void GimliDSGameOptions(void)
                 sprintf(strBuf, " %-12s : %-14s", Option_Table[option_table][optionHighlighted].label, Option_Table[option_table][optionHighlighted].option[*(Option_Table[option_table][optionHighlighted].option_val)]);
                 DSPrint(1,4+optionHighlighted,2, strBuf);
             }
-            if (keysCurrent() & KEY_START)  // Save Options
+            if (keys_pressed & KEY_START)  // Save Options
             {
                 SaveConfig(TRUE);
             }
-            if ((keysCurrent() & KEY_B) || (keysCurrent() & KEY_A))  // Exit options
+            if ((keys_pressed & KEY_B) || (keys_pressed & KEY_A))  // Exit options
             {
                 option_table = 0;   // Reset for next time
                 break;
             }
-            if ((keysCurrent() & KEY_X)) // Defaults
+            if ((keys_pressed & KEY_X)) // Defaults
             {
                 SetDefaultGameConfig();
                 option_table = 0;
@@ -871,6 +876,8 @@ void GimliDSGameOptions(void)
             if (--opt_dampen == 0) last_keys_pressed = 9999;
         }
     }
+
+    if (QuitAccepted()) return;
 
     // Give a third of a second time delay...
     for (int i=0; i<20; i++)

@@ -124,8 +124,7 @@ MOS6581::MOS6581(C64 *c64) : the_c64(c64)
 
 MOS6581::~MOS6581()
 {
-    // Close the renderer
-    open_close_renderer(SIDTYPE_DIGITAL, SIDTYPE_NONE);
+    delete the_renderer;
 }
 
 
@@ -1453,7 +1452,8 @@ void DigitalRenderer::init_sound(void)
 
 DigitalRenderer::~DigitalRenderer()
 {
-
+    mmStreamClose();
+    p = nullptr;
 }
 
 void DigitalRenderer::EmulateLine(void)

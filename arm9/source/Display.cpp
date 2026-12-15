@@ -39,6 +39,7 @@
 
 #include "Display.h"
 #include "MacroMode.h"
+#include "Quit.h"
 #include "main.h"
 #include "IEC.h"
 #include "C64.h"
@@ -332,6 +333,7 @@ __attribute__ ((noinline)) void HandleBrightness(void)
 ITCM_CODE void vblankDS(void)
 {
     DSIvBlanks++;
+    SampleQuitShortcut();
     int cxBG = ((s16)myConfig.offsetX+temp_offset_x) << 8;
     int cyBG = ((s16)myConfig.offsetY+temp_offset_y) << 8;
     int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;
@@ -697,7 +699,8 @@ void C64Display::IssueKeypress(uint8 row, uint8 col, uint8 *key_matrix, uint8 *r
 
 int bDelayLoadPRG = 0;
 int bDelayLoadCRT = 0;
-void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
+// Keep native menus and their quit path out of the ITCM frame callback under LTO.
+__attribute__ ((noinline)) void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
 {
     // For PRG files, we wait about half-a-sec before loading in the program...
     if (bDelayLoadPRG)
@@ -731,7 +734,8 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
     }
 
     scanKeys();
-    keys = keysHeld();
+    keys = ReadQuitFilteredKeys(keysHeld());
+    if (QuitAccepted()) return;
     int &touchKey = macroMode ? lastTouchKey : lastc64key;
     if (macroMode)
     {
@@ -898,11 +902,13 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
             if (c==MAIN_MENU)
             {
                 MainMenu(TheC64);
+                if (QuitAccepted()) return;
                 ShowKeyboard();
             }
             else if (c==INSERT_CART)
             {
                 u8 reload = mount_cart(TheC64);
+                if (QuitAccepted()) return;
                 ShowKeyboard();
                 if ((reload == 1) || (reload == 2))
                 {
@@ -940,6 +946,7 @@ void C64Display::PollKeyboard(uint8 *key_matrix, uint8 *rev_matrix, u32 &keys)
             else if (c==MOUNT_DISK)
             {
                 u8 reload = mount_disk(TheC64);
+                if (QuitAccepted()) return;
                 ShowKeyboard();
 
                 if (reload & 0x7F)

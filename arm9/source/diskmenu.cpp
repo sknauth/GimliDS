@@ -36,6 +36,7 @@
 #include "1541d64.h"
 #include "Cartridge.h"
 #include "C64.h"
+#include "Quit.h"
 #include "printf.h"
 
 char Drive8File[MAX_FILENAME_LEN];
@@ -317,10 +318,11 @@ u8 gimliDSLoadFile(u8 bCartOnly)
   }
 
   // Show the menu...
-  while ((keysCurrent() & (KEY_TOUCH | KEY_START | KEY_SELECT | KEY_A | KEY_B))!=0)
+  while ((ReadMenuKeys() & (KEY_TOUCH | KEY_START | KEY_SELECT | KEY_A | KEY_B))!=0)
   {
       currentBrightness = 0;
   }
+  if (QuitAccepted()) return 0;
 
   DSPrint(3,23,0, (char*)"A=LOAD, SELECT=FAV, B=EXIT");
 
@@ -349,10 +351,12 @@ u8 gimliDSLoadFile(u8 bCartOnly)
   // -----------------------------------------------------
   // Until the user selects a file or exits the menu...
   // -----------------------------------------------------
-  while (!bDone)
+  while (!bDone && !QuitAccepted())
   {
     currentBrightness = 0;
-    if (keysCurrent() & KEY_UP)
+    const u32 keys = ReadMenuKeys();
+    if (QuitAccepted()) return 0;
+    if (keys & KEY_UP)
     {
       if (!ucHaut)
       {
@@ -382,7 +386,7 @@ u8 gimliDSLoadFile(u8 bCartOnly)
     {
       ucHaut = 0;
     }
-    if (keysCurrent() & KEY_DOWN)
+    if (keys & KEY_DOWN)
     {
       if (!ucBas) {
         diskGameAct = (diskGameAct< diskCount-1 ? diskGameAct+1 : 0);
@@ -414,7 +418,7 @@ u8 gimliDSLoadFile(u8 bCartOnly)
     // -------------------------------------------------------------
     // Left and Right on the D-Pad will scroll 1 page at a time...
     // -------------------------------------------------------------
-    if (keysCurrent() & KEY_RIGHT)
+    if (keys & KEY_RIGHT)
     {
       if (!ucSBas)
       {
@@ -439,7 +443,7 @@ u8 gimliDSLoadFile(u8 bCartOnly)
     // -------------------------------------------------------------
     // Left and Right on the D-Pad will scroll 1 page at a time...
     // -------------------------------------------------------------
-    if (keysCurrent() & KEY_LEFT)
+    if (keys & KEY_LEFT)
     {
       if (!ucSHaut)
       {
@@ -463,40 +467,41 @@ u8 gimliDSLoadFile(u8 bCartOnly)
     }
 
     // The SELECT key will toggle favorites
-    if (keysCurrent() & KEY_SELECT)
+    if (keys & KEY_SELECT)
     {
         if (gpFic[diskGameAct].uType != DIRECTORY)
         {
             ToggleFavorite(gpFic[diskGameAct].szName);
             dsDisplayFiles(firstRomDisplay,romSelected);
             SaveFavorites();
-            while (keysCurrent() & KEY_SELECT)
+            while (ReadMenuKeys() & KEY_SELECT)
             {
                 WAITVBL;
             }
+            if (QuitAccepted()) return 0;
         }
     }
 
     // -------------------------------------------------------------------------
     // The B key will exit out of the ROM selection without picking a new game
     // -------------------------------------------------------------------------
-    if ( keysCurrent() & KEY_B )
+    if (keys & KEY_B)
     {
       bDone=true;
       retVal = 0;
-      while (keysCurrent() & KEY_B);
+      while (ReadMenuKeys() & KEY_B);
     }
 
     // -------------------------------------------------------------------
     // Any of these keys will pick the current ROM and try to load it...
     // -------------------------------------------------------------------
-    if (keysCurrent() & KEY_A || keysCurrent() & KEY_Y || keysCurrent() & KEY_X)
+    if (!bDone && (keys & (KEY_A | KEY_Y | KEY_X)))
     {
       if (gpFic[diskGameAct].uType != DIRECTORY)
       {
         bDone=true;
-        if (keysCurrent() & KEY_X) retVal = 2; else retVal = 1;
-        if (keysCurrent() & KEY_Y) bDebugDisplay = 1; else bDebugDisplay = 0;
+        if (keys & KEY_X) retVal = 2; else retVal = 1;
+        if (keys & KEY_Y) bDebugDisplay = 1; else bDebugDisplay = 0;
         diskGameChoice = diskGameAct;
         WAITVBL;
       }
@@ -516,7 +521,7 @@ u8 gimliDSLoadFile(u8 bCartOnly)
           romSelected=0;
         }
         dsDisplayFiles(firstRomDisplay,romSelected);
-        while (keysCurrent() & KEY_A);
+        while (ReadMenuKeys() & KEY_A);
       }
     }
 
@@ -550,9 +555,9 @@ u8 gimliDSLoadFile(u8 bCartOnly)
   }
 
   // Wait for some key to be pressed before returning
-  while ((keysCurrent() & (KEY_TOUCH | KEY_START | KEY_SELECT | KEY_A | KEY_B | KEY_R | KEY_L | KEY_UP | KEY_DOWN))!=0);
+  while ((ReadMenuKeys() & (KEY_TOUCH | KEY_START | KEY_SELECT | KEY_A | KEY_B | KEY_R | KEY_L | KEY_UP | KEY_DOWN))!=0);
 
-  return retVal;
+  return QuitAccepted() ? 0 : retVal;
 }
 
 u16 nds_key;
@@ -776,7 +781,8 @@ u8 DisketteMenu(C64 *the_c64)
   u8 menuSelection = 0;
   u8 retVal = 0;
 
-  while ((keysCurrent() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  while ((ReadMenuKeys() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  if (QuitAccepted()) return 0;
 
   // ------------------------------------------------------------------
   //Show the cassette menu background - we'll draw text on top of this
@@ -784,10 +790,10 @@ u8 DisketteMenu(C64 *the_c64)
   DiskMenuShow(true, menuSelection);
 
   u8 bExitMenu = false;
-  while (true)
+  while (!QuitAccepted())
   {
     currentBrightness = 0;
-    nds_key = keysCurrent();
+    nds_key = ReadMenuKeys();
     if (nds_key)
     {
         if (nds_key & KEY_UP)
@@ -825,6 +831,7 @@ u8 DisketteMenu(C64 *the_c64)
                 case MENU_ACTION_DRIVE8:
                     BottomScreenMainMenu();
                     retVal = gimliDSLoadFile(0);
+                    if (QuitAccepted()) return 0;
                     if (diskGameChoice >= 0)
                     {
                         retVal = 1;
@@ -837,6 +844,7 @@ u8 DisketteMenu(C64 *the_c64)
                 case MENU_ACTION_DRIVE9:
                     BottomScreenMainMenu();
                     retVal = gimliDSLoadFile(0);
+                    if (QuitAccepted()) return 0;
                     if (diskGameChoice >= 0)
                     {
                         retVal = 1;
@@ -863,6 +871,7 @@ u8 DisketteMenu(C64 *the_c64)
                         u8 last_trueDrive = myConfig.trueDrive;
                         BottomScreenMainMenu();
                         GimliDSGameOptions();
+                        if (QuitAccepted()) return 0;
                         if (last_trueDrive != myConfig.trueDrive) // Need to reload...
                         {
                             DrivePrefs *prefs = new DrivePrefs(TheDrivePrefs);
@@ -891,15 +900,15 @@ u8 DisketteMenu(C64 *the_c64)
         }
 
         if (bExitMenu) break;
-        while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+        while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
         WAITVBL;WAITVBL;WAITVBL;
     }
   }
 
-  while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+  while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
   WAITVBL;WAITVBL;WAITVBL;
 
-  return retVal;
+  return QuitAccepted() ? 0 : retVal;
 }
 
 u8 mount_disk(C64 *the_c64)
@@ -959,7 +968,8 @@ u8 CartMenu(C64 *the_c64)
   u8 menuSelection = 0;
   u8 retVal = 0;
 
-  while ((keysCurrent() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  while ((ReadMenuKeys() & (KEY_TOUCH | KEY_LEFT | KEY_RIGHT | KEY_A ))!=0);
+  if (QuitAccepted()) return 0;
 
   // ------------------------------------------------------------------
   //Show the cassette menu background - we'll draw text on top of this
@@ -967,10 +977,10 @@ u8 CartMenu(C64 *the_c64)
   CartMenuShow(true, menuSelection);
 
   u8 bExitMenu = false;
-  while (true)
+  while (!QuitAccepted())
   {
     currentBrightness = 0;
-    nds_key = keysCurrent();
+    nds_key = ReadMenuKeys();
     if (nds_key)
     {
         if (nds_key & KEY_UP)
@@ -1008,6 +1018,7 @@ u8 CartMenu(C64 *the_c64)
                 case MENU_ACTION_INSERT_CART:
                     BottomScreenMainMenu();
                     retVal = gimliDSLoadFile(1);
+                    if (QuitAccepted()) return 0;
                     if (diskGameChoice >= 0)
                     {
                         retVal = 1;
@@ -1034,15 +1045,15 @@ u8 CartMenu(C64 *the_c64)
         }
 
         if (bExitMenu) break;
-        while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+        while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
         WAITVBL;WAITVBL;WAITVBL;
     }
   }
 
-  while ((keysCurrent() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
+  while ((ReadMenuKeys() & (KEY_UP | KEY_DOWN | KEY_A ))!=0);
   WAITVBL;WAITVBL;WAITVBL;
 
-  return retVal;
+  return QuitAccepted() ? 0 : retVal;
 }
 
 u8 mount_cart(C64 *the_c64)

@@ -229,9 +229,19 @@ void Cartridge::CartFrame(void)
     {
         if (--dirtyFlash == 0)
         {
-            PersistFlash();
+            flashWriteFailed = !PersistFlash();
         }
     }
+}
+
+bool Cartridge::FlushPendingWrites()
+{
+    if (dirtyFlash || flashWriteFailed)
+    {
+        flashWriteFailed = !PersistFlash();
+        if (!flashWriteFailed) dirtyFlash = 0;
+    }
+    return !flashWriteFailed;
 }
 
 // ======================================================
@@ -1164,30 +1174,24 @@ void CartridgeEasyFlash::WriteFlash(uint16_t adr, uint8_t byte)
 // pristine so we instead write any modified 8K sectors into a special .ezf
 // patch file and when we reload the cartridge, we simply apply the patch.
 // -------------------------------------------------------------------------
-void CartridgeEasyFlash::PersistFlash(void)
+bool CartridgeEasyFlash::PersistFlash(void)
 {
-    if (myConfig.diskFlash & 0x02)
-    {
-        check_and_make_sav_directory();
-        sprintf(tmpFilename,"sav/%s", CartFilename);
-        tmpFilename[strlen(tmpFilename)-3] = 'e';
-        tmpFilename[strlen(tmpFilename)-2] = 'z';
-        tmpFilename[strlen(tmpFilename)-1] = 'f';
+    if (!(myConfig.diskFlash & 0x02)) return true;
 
-        FILE *fp = fopen(tmpFilename, "wb");
-        if (fp)
-        {
-            fwrite(dirtySectors, sizeof(dirtySectors), 1, fp);
-            for (int i=0; i<128; i++)
-            {
-                if (dirtySectors[i])
-                {
-                    fwrite(rom + (i * 0x2000), 0x2000, 1, fp);
-                }
-            }
-            fclose(fp);
-        }
+    check_and_make_sav_directory();
+    const int length = snprintf(tmpFilename, sizeof(tmpFilename), "sav/%s", CartFilename);
+    if (length < 8 || static_cast<size_t>(length) >= sizeof(tmpFilename)) return false;
+    memcpy(tmpFilename + length - 3, "ezf", 3);
+
+    FILE *fp = fopen(tmpFilename, "wb");
+    if (!fp) return false;
+
+    bool written = fwrite(dirtySectors, sizeof(dirtySectors), 1, fp) == 1;
+    for (int i=0; written && i<128; i++)
+    {
+        if (dirtySectors[i]) written = fwrite(rom + (i * 0x2000), 0x2000, 1, fp) == 1;
     }
+    return fclose(fp) == 0 && written;
 }
 
 
@@ -1414,18 +1418,18 @@ uint8_t CartridgeGMOD2::ReadIO1(uint16_t adr, uint8_t bus_byte)
 // filename as the game and with a new extention of ".EEP"
 // This will be read back when the game is reloaded.
 // ----------------------------------------------------------
-void CartridgeGMOD2::PersistFlash(void)
+bool CartridgeGMOD2::PersistFlash(void)
 {
-    sprintf(tmpFilename,"sav/%s", CartFilename);
-    tmpFilename[strlen(tmpFilename)-3] = 'e';
-    tmpFilename[strlen(tmpFilename)-2] = 'e';
-    tmpFilename[strlen(tmpFilename)-1] = 'p';
+    check_and_make_sav_directory();
+    const int length = snprintf(tmpFilename, sizeof(tmpFilename), "sav/%s", CartFilename);
+    if (length < 8 || static_cast<size_t>(length) >= sizeof(tmpFilename)) return false;
+    memcpy(tmpFilename + length - 3, "eep", 3);
+
     FILE *fp = fopen(tmpFilename, "wb");
-    if (fp)
-    {
-        fwrite(eeprom_data, sizeof(eeprom_data), 1, fp);
-        fclose(fp);
-    }
+    if (!fp) return false;
+
+    const bool written = fwrite(eeprom_data, sizeof(eeprom_data), 1, fp) == 1;
+    return fclose(fp) == 0 && written;
 }
 
 

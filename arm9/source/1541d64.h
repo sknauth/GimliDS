@@ -93,6 +93,7 @@ public:
     virtual uint8 Read(int channel, uint8 &byte);
     virtual uint8 Write(int channel, uint8 byte, bool eoi);
     virtual void Reset(void);
+    DiskQuitStatus FlushPendingWrites() override;
 
 private:
     void close_image(void);
@@ -147,6 +148,7 @@ private:
     uint8 dir[258];         // Buffer for directory blocks
     uint8 *bam;             // Pointer to BAM in 1541 RAM (buffer 4, upper 256 bytes)
     bool bam_dirty;         // Flag: BAM modified, needs to be written back
+    bool write_failed = false;
 
     channel_desc ch[18];    // Descriptors for channels 0..17 (16 = internal read, 17 = internal write)
     bool buf_free[4];       // Flags: buffer 0..3 free?

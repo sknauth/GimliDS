@@ -92,6 +92,7 @@ public:
 
     bool isTrueDriveRequired(void);
     void CartFrame(void);
+    bool FlushPendingWrites();
 
     // Map cart into the CPU memory map...
     virtual void MapThyself(void)
@@ -105,7 +106,7 @@ public:
     virtual uint8_t ReadIO2(uint16_t adr, uint8_t bus_byte) { return bus_byte; }
     virtual void WriteIO2(uint16_t adr, uint8_t byte) { }
     virtual void WriteFlash(uint16_t adr, uint8_t byte) { if (!ultimax_mode) myRAM[adr] = byte;}
-    virtual void PersistFlash(void) { }
+    virtual bool PersistFlash(void) { return true; }
 
     u32 total_cart_size = 0;
     u8  last_bank = 0;
@@ -124,6 +125,9 @@ public:
     u8 flash_base_state_hi = FLASH_IDLE;    // For carts that support flash write
     uint8 ram[256];                         // Mostly for EasyFlash but can be used for any cart that maps some RAM
     uint8_t * rom = nullptr;                // Pointer to ROM contents
+
+private:
+    bool flashWriteFailed = false;
 };
 
 
@@ -326,7 +330,7 @@ public:
     uint8_t ReadIO1(uint16_t adr, uint8_t bus_byte) override;
     uint8_t ReadIO2(uint16_t adr, uint8_t bus_byte) override;
     void WriteFlash(uint16_t adr, uint8_t byte) override;
-    void PersistFlash(void) override;
+    bool PersistFlash(void) override;
     
     void PatchEAPI(void);
     
@@ -345,7 +349,7 @@ public:
     void MapThyself(void) override;
     void WriteIO1(uint16_t adr, uint8_t byte) override;
     uint8_t ReadIO1(uint16_t adr, uint8_t bus_byte) override;
-    void PersistFlash(void) override;
+    bool PersistFlash(void) override;
     
 private:
     u8  eeprom_state;

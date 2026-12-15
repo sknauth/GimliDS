@@ -199,6 +199,7 @@ void Job1541::open_image_file(const std::string & filepath)
 {
 	// WP sensor open
 	write_protected = false;
+	write_failed = false;
 
 	// Check file type
 	int type = FILE_IMAGE;
@@ -497,13 +498,19 @@ bool Job1541::write_sector(unsigned track, unsigned sector, const uint8_t *buffe
 	if (offset < 0)
 		return false;
 
-	fseek(the_file, offset + header_size, SEEK_SET);
-	fwrite(buffer, 1, 256, the_file);
+	const bool written = fseek(the_file, offset + header_size, SEEK_SET) == 0 &&
+		fwrite(buffer, 1, 256, the_file) == 256 && fflush(the_file) == 0 && fsync(fileno(the_file)) == 0;
+	if (!written) write_failed = true;
+	return written;
+}
 
-    fflush(the_file);           // Flush the C library's internal user-space buffers
-    fsync(fileno(the_file));    // Flush the kernel/OS buffers and commit to physical storage
-    
-	return true;
+DiskQuitStatus Job1541::FlushPendingWrites()
+{
+	if (!the_file || write_protected) return DiskQuitStatus::Ready;
+	if (write_failed || ferror(the_file)) return DiskQuitStatus::WriteFailed;
+	if (!the_cpu->Idle) return DiskQuitStatus::Busy;
+	if (fflush(the_file) != 0 || fsync(fileno(the_file)) != 0) return DiskQuitStatus::WriteFailed;
+	return DiskQuitStatus::Ready;
 }
 
 

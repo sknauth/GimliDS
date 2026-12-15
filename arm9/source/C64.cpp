@@ -51,6 +51,7 @@
 #include "Cartridge.h"
 #include "mainmenu.h"
 #include "diskmenu.h"
+#include "Quit.h"
 #include "lzav.h"
 #include <maxmod9.h>
 #include "soundbank.h"
@@ -244,15 +245,17 @@ void C64::InitMemory(void)
 
 C64::~C64()
 {
+    delete TheSID;
+    mmEffectCancelAll();
     delete TheJob1541;
     delete TheIEC;
     delete TheCIA2;
     delete TheCIA1;
-    delete TheSID;
     delete TheVIC;
     delete TheCPU1541;
     delete TheDisplay;
     delete TheREU;
+    delete TheCart;
 
     c64_dtor();
 }
@@ -1043,6 +1046,7 @@ ITCM_CODE void C64::VBlank(bool draw_frame)
 
     u32 keys;
     TheDisplay->PollKeyboard(TheCIA1->KeyMatrix, TheCIA1->RevMatrix, keys);
+    if (QuitAccepted()) return;
 
     TheCIA1->Joystick1 = poll_joystick(0, keys);
     TheCIA1->Joystick2 = poll_joystick(1, keys);
@@ -1486,12 +1490,15 @@ void C64::main_loop(void)
     {
         if (have_a_break)
         {
-            scanKeys();
+            if (QuitAccepted()) return;
+            ReadMenuKeys();
+            if (!QuitAccepted()) swiWaitForVBlank();
             continue;
         }
 
         // The order of calls is important here
         int cpu_cycles_to_execute = TheVIC->EmulateLine();
+        if (have_a_break) continue;
         TheSID->EmulateLine(SID_CYCLES_PER_LINE_PAL);
         TheCIA1->EmulateLine(CIA_CYCLES_PER_LINE_PAL + CIA_Delta());
         TheCIA2->EmulateLine(CIA_CYCLES_PER_LINE_PAL + CIA_Delta());

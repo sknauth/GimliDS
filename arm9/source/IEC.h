@@ -147,6 +147,8 @@ class Drive;
 class C64Display;
 class DrivePrefs;
 
+enum class DiskQuitStatus { Ready, Busy, WriteFailed };
+
 // Class for complete IEC bus system with drives 8..11
 class IEC {
 public:
@@ -156,6 +158,7 @@ public:
     void Reset(void);
     void NewPrefs(DrivePrefs *prefs);
     void UpdateLEDs(void);
+    DiskQuitStatus FlushPendingWrites();
 
     uint8 Out(uint8 byte, bool eoi);
     uint8 OutATN(uint8 byte);
@@ -209,6 +212,7 @@ public:
     virtual uint8 Read(int channel, uint8 &byte)=0;
     virtual uint8 Write(int channel, uint8 byte, bool eoi)=0;
     virtual void Reset(void)=0;
+    virtual DiskQuitStatus FlushPendingWrites() { return DiskQuitStatus::Ready; }
 
     int LED;            // Drive LED state
     bool Ready;         // Drive is ready for operation
