@@ -9,18 +9,14 @@
 #include "1541gcr.h"
 #include "main.h"
 #include "MacroMode.h"
-#include "QuitHold.h"
+#include <libmacro/quit.h>
 
 extern C64 *gTheC64;
 extern int bg1b;
 
 namespace {
-constexpr u32 QuitChord = KEY_L | KEY_R | KEY_DOWN | KEY_B;
-QuitHold hold;
-volatile bool shortcutPending = false;
-volatile bool requestActive = false;
-u32 blockedKeys = 0;
-bool accepted = false;
+// GimliDS extends VBlank to about 50 Hz. Count 101 full intervals after the first sample.
+libmacro::Quit quit(KEY_L | KEY_R | KEY_DOWN | KEY_B, KEY_LID, 101);
 
 void WaitForRelease()
 {
@@ -101,43 +97,38 @@ const char *FlushPendingWrites(C64 &c64)
 // Called only by the existing display IRQ. All UI and I/O run in the foreground.
 void SampleQuitShortcut()
 {
-    if (hold.Sample(!requestActive && (keysCurrent() & (QuitChord | KEY_LID)) == QuitChord))
-        shortcutPending = true;
+    quit.Sample(keysCurrent());
 }
 
 __attribute__ ((cold, noinline)) void RequestQuit(C64 &c64)
 {
-    requestActive = true;
-    shortcutPending = false;
-    const bool restoreRunning = !c64.IsPaused();
-    if (restoreRunning) c64.Pause();
-
-    if (!confirmQuit || ShowQuitMessage("          QUIT GIMLIDS?", "", true)) {
-        const char *error = FlushPendingWrites(c64);
-        if (error) ShowQuitMessage("          QUIT STOPPED", error, false);
-        else accepted = true;
-    }
-
-    if (!accepted && restoreRunning) c64.Resume();
-    requestActive = false;
+    quit.Request(confirmQuit, {
+        &c64,
+        [](void *context) { return static_cast<C64 *>(context)->IsPaused(); },
+        [](void *context, bool paused) {
+            auto &machine = *static_cast<C64 *>(context);
+            if (paused) machine.Pause();
+            else machine.Resume();
+        },
+        [] { return ShowQuitMessage("          QUIT GIMLIDS?", "", true); },
+        [](void *context) { return FlushPendingWrites(*static_cast<C64 *>(context)); },
+        [](const char *error) { ShowQuitMessage("          QUIT STOPPED", error, false); },
+    });
 }
 
 bool QuitAccepted()
 {
-    return accepted;
+    return quit.Accepted();
 }
 
 u32 ReadQuitFilteredKeys(u32 held)
 {
-    if (shortcutPending && !accepted) {
+    if (quit.Pending()) {
         RequestQuit(*gTheC64);
         return 0;
     }
 
-    // Reserve the complete chord and keep its remaining buttons blocked until release.
-    blockedKeys &= held;
-    if ((held & QuitChord) == QuitChord) blockedKeys |= QuitChord;
-    return accepted ? 0 : held & ~blockedKeys;
+    return quit.Filter(held);
 }
 
 u32 ReadMenuKeys()

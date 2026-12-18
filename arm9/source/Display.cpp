@@ -40,6 +40,7 @@
 #include "Display.h"
 #include "MacroMode.h"
 #include "Quit.h"
+#include <libmacro/input.h>
 #include "main.h"
 #include "IEC.h"
 #include "C64.h"
@@ -207,7 +208,7 @@ static int m_Mode=KB_SHIFT;
 extern u8 col, row; // console cursor position
 
 static int keystate[256];
-static u32 blockedMacroKeys = 0;
+static libmacro::DisplayShortcut displayShortcut(KEY_L, KEY_START, KEY_TOUCH);
 
 extern u8 MainMenu(C64 *the_c64);
 void show_joysticks(void);
@@ -258,7 +259,7 @@ void ShowMacroKeyboard(void)
     setBrightness(2, 0);
     swiWaitForVBlank();
     lcdMainOnTop();
-    blockedMacroKeys |= keysCurrent() & KEY_TOUCH;
+    displayShortcut.BlockUntilReleased(keysCurrent() & KEY_TOUCH);
 }
 
 
@@ -739,25 +740,10 @@ __attribute__ ((noinline)) void C64Display::PollKeyboard(uint8 *key_matrix, uint
     int &touchKey = macroMode ? lastTouchKey : lastc64key;
     if (macroMode)
     {
-        const u32 held = keys;
-        blockedMacroKeys &= held;
-        keys &= ~blockedMacroKeys;
-        constexpr u32 toggle = KEY_L | KEY_START;
-        const bool togglePressed = (held & ~KEY_TOUCH) == toggle &&
-                                   (keysDown() & keys & KEY_START);
-
-        // Reserve START until it is released, even if L is released first
-        // or other held buttons prevent the display switch.
-        if ((held & toggle) == toggle)
+        const auto input = displayShortcut.Filter(keys, keysDown());
+        keys = input.keys;
+        if (input.toggleView)
         {
-            blockedMacroKeys |= KEY_START;
-            keys &= ~KEY_START;
-        }
-
-        if (togglePressed)
-        {
-            blockedMacroKeys |= held & KEY_TOUCH;
-            keys = 0;
             for (int key = 0; key < 256; ++key)
                 KeyRelease(key, key_matrix, rev_matrix);
             lastTouchKey = lastc64key = -1;
@@ -985,7 +971,7 @@ __attribute__ ((noinline)) void C64Display::PollKeyboard(uint8 *key_matrix, uint
             {
                 if (macroMode)
                 {
-                    blockedMacroKeys |= keysCurrent();
+                    displayShortcut.BlockUntilReleased(keysCurrent());
                     keys = 0;
                 }
                 return;

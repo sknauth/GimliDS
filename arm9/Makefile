@@ -15,8 +15,9 @@ include $(DEVKITARM)/ds_rules
 # all directories are relative to this makefile
 #---------------------------------------------------------------------------------
 BUILD		:=	build
-SOURCES		:=	source
-INCLUDES	:=	source
+LIBMACRO_DIR	?=	../../ndsi-macro/libmacro
+SOURCES		:=	source $(LIBMACRO_DIR)/src
+INCLUDES	:=	source $(LIBMACRO_DIR)/include
 DATA		:=  data
 GRAPHICS	:=	gfx
 BACKGRD		:=  gfx_data
@@ -56,7 +57,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 export ARM9ELF	:=	$(CURDIR)/$(TARGET).arm9.elf
 export DEPSDIR := $(CURDIR)/$(BUILD)
 
-export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
+export VPATH	:=	$(abspath $(SOURCES)) \
 					$(foreach dir,$(DATA),$(CURDIR)/$(dir)) \
 					$(foreach dir,$(GRAPHICS),$(CURDIR)/$(dir)) \
 					$(foreach dir,$(BACKGRD),$(CURDIR)/$(dir))
@@ -86,7 +87,7 @@ endif
 export OFILES	:=	$(OSPECIALS) $(addsuffix .o,$(BINFILES)) \
 					$(PNGFILES:.png=.o) $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o) 
  
-export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
+export INCLUDE	:=	$(addprefix -I,$(abspath $(INCLUDES))) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
 			-I$(CURDIR)/$(BUILD)
  
@@ -96,6 +97,7 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
  
 #---------------------------------------------------------------------------------
 $(BUILD):
+	@test -f "$(LIBMACRO_DIR)/include/libmacro/settings.h" || { echo "Set LIBMACRO_DIR to the ndsi-macro/libmacro checkout"; exit 1; }
 	@[ -d $@ ] || mkdir -p $@
 	@make --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
  
