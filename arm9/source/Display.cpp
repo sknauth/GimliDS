@@ -40,6 +40,7 @@
 #include "Display.h"
 #include "MacroMode.h"
 #include "Quit.h"
+#include "FrontendOverlay.h"
 #include <libmacro/input.h>
 #include "main.h"
 #include "IEC.h"
@@ -208,7 +209,7 @@ static int m_Mode=KB_SHIFT;
 extern u8 col, row; // console cursor position
 
 static int keystate[256];
-static libmacro::DisplayShortcut displayShortcut(KEY_L, KEY_START, KEY_TOUCH);
+static libmacro::DisplayShortcut displayShortcut;
 
 extern u8 MainMenu(C64 *the_c64);
 void show_joysticks(void);
@@ -385,7 +386,7 @@ ITCM_CODE void vblankDS(void)
         floppy_sound_counter--;
     }
 
-    if (currentBrightness != brightness[myGlobalConfig.keyboardDim])
+    if (currentBrightness != brightness[myGlobalConfig.keyboardDim] && !frontend::Visible())
     {
         HandleBrightness();
     }
@@ -737,6 +738,17 @@ __attribute__ ((noinline)) void C64Display::PollKeyboard(uint8 *key_matrix, uint
     scanKeys();
     keys = ReadQuitFilteredKeys(keysHeld());
     if (QuitAccepted()) return;
+    if (libmacro::key::QuickMenuPressed(keys, keysDown()))
+    {
+        for (int key = 0; key < 256; ++key)
+            KeyRelease(key, key_matrix, rev_matrix);
+        lastTouchKey = lastc64key = -1;
+        m_tpActive = false;
+        OpenQuickMenu(*TheC64);
+        scanKeys();
+        keys = 0;
+        return;
+    }
     int &touchKey = macroMode ? lastTouchKey : lastc64key;
     if (macroMode)
     {
