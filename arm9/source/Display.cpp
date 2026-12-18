@@ -211,7 +211,6 @@ extern u8 col, row; // console cursor position
 static int keystate[256];
 static libmacro::DisplayShortcut displayShortcut;
 
-extern u8 MainMenu(C64 *the_c64);
 void show_joysticks(void);
 void show_cartstatus(void);
 void show_shift_key(void);

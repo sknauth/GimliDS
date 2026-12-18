@@ -147,6 +147,11 @@ DiskQuitStatus IEC::FlushPendingWrites()
     return DiskQuitStatus::Ready;
 }
 
+bool IEC::HasDrive8Image() const
+{
+    return drive[0] && drive[0]->Ready;
+}
+
 
 /*
  *  Reset all drives

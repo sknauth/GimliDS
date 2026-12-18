@@ -34,6 +34,7 @@
 #include "Display.h"
 #include "MacroMode.h"
 #include "Quit.h"
+#include "NativeActions.h"
 #include "lzav.h"
 #include "printf.h"
 
@@ -134,8 +135,6 @@ void MainMenuShow(bool bClearScreen, u8 sel)
     }
 }
 
-static char theDrivePath[256];
-
 void check_and_make_sav_directory(void)
 {
   // Init filename = romname and SAV in place of ROM
@@ -199,10 +198,7 @@ u8 MainMenu(C64 *the_c64)
                     break;
 
                 case MENU_ACTION_RESET_EMU:
-                    the_c64->RemoveCart();
-                    the_c64->PatchKernal(TheDrivePrefs.TrueDrive);
-                    the_c64->Reset();
-                    bExitMenu = true;
+                    bExitMenu = frontend::ConfirmAndReset(*the_c64);
                     break;
 
                 case MENU_ACTION_CONFIG:
@@ -245,61 +241,11 @@ u8 MainMenu(C64 *the_c64)
                     break;
 
                 case MENU_ACTION_SAVE_STATE:
-                {
-                    check_and_make_sav_directory();
-                    if (strlen(CartFilename) > 1) // Cart overrides disk
-                    {
-                        sprintf(theDrivePath,"sav/%s", CartFilename);
-                    }
-                    else
-                    {
-                        sprintf(theDrivePath,"sav/%s", TheDrivePrefs.DrivePath[0]);
-                    }
-                    int len = strlen(theDrivePath);
-                    theDrivePath[len-3] = 'g';
-                    theDrivePath[len-2] = 's';
-                    theDrivePath[len-1] = 's';
-                    if (the_c64->SaveSnapshot(theDrivePath) == false)
-                    {
-                        DSPrint(0, 18, 0, (char*)"      UNABLE TO SAVE STATE     ");
-                    }
-                    else
-                    {
-                        DSPrint(0, 18, 0, (char*)"      .GSS SNAPSHOT SAVED      ");
-                    }
-                    WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                    WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                    WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                    DSPrint(0, 18, 0, (char*)"                               ");
-                    bExitMenu = true;
-                }
+                    bExitMenu = frontend::RunSnapshotAction(*the_c64, libmacro::Action::SaveState);
                     break;
 
                 case MENU_ACTION_LOAD_STATE:
-                {
-                    check_and_make_sav_directory();
-                    if (strlen(CartFilename) > 1) // Cart overrides disk
-                    {
-                        sprintf(theDrivePath,"sav/%s", CartFilename);
-                    }
-                    else
-                    {
-                        sprintf(theDrivePath,"sav/%s", TheDrivePrefs.DrivePath[0]);
-                    }
-                    int len = strlen(theDrivePath);
-                    theDrivePath[len-3] = 'g';
-                    theDrivePath[len-2] = 's';
-                    theDrivePath[len-1] = 's';
-                    if (the_c64->LoadSnapshot(theDrivePath) == false)
-                    {
-                        DSPrint(0, 18, 0, (char*)"    NO VALID SNAPSHOT FOUND    ");
-                        WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                        WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                        WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;WAITVBL;
-                        DSPrint(0, 18, 0, (char*)"                               ");
-                    }
-                    bExitMenu = true;
-                }
+                    bExitMenu = frontend::RunSnapshotAction(*the_c64, libmacro::Action::LoadState);
                     break;
 
                 case MENU_ACTION_EXIT:

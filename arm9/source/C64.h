@@ -63,6 +63,8 @@ class Cartridge;
 class CmdPipe;
 class REU;
 
+enum class SnapshotLoadResult { Loaded, Invalid, ResetAfterFailure };
+
 class C64 {
 public:
     C64();
@@ -80,8 +82,9 @@ public:
     void NewPrefs(DrivePrefs *prefs);
     void PatchKernal(bool true_drive);
     void SaveRAM(char *filename);
-    bool SaveSnapshot(char *filename);
-    bool LoadSnapshot(char *filename);
+    bool SaveSnapshot(const char *filename);
+    SnapshotLoadResult LoadSnapshot(const char *filename);
+    bool HasSnapshotMedia() const;
     int SaveCPUState(FILE *f);
     int Save1541State(FILE *f);
     bool Save1541JobState(FILE *f);
@@ -122,6 +125,7 @@ public:
     Job1541 *TheJob1541;
 
 private:
+    bool snapshotCartReady = false;
     void c64_ctor1(void);
     void c64_ctor2(void);
     void c64_dtor(void);

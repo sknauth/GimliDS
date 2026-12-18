@@ -80,6 +80,7 @@ public:
 	void WriteSector();
 	void FormatTrack();
 	DiskQuitStatus FlushPendingWrites();
+	bool HasImage() const { return the_file != nullptr; }
 
 private:
 	void open_image_file(const std::string & filepath);

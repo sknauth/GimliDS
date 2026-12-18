@@ -300,11 +300,14 @@ void C64::NMI(void)
 
 void C64::LoadPRG(char *filename)
 {
+    snapshotCartReady = false;
     FILE *fp = fopen(filename, "rb");
     if (fp)
     {
-        int prg_size = fread(CompressBuffer, 1, sizeof(CompressBuffer), fp);
+        const auto prg_size = fread(CompressBuffer, 1, sizeof(CompressBuffer), fp);
+        const bool read = !ferror(fp);
         fclose(fp);
+        if (!read || prg_size <= 2) return;
 
         uint8 start_hi, start_lo;
         uint16 start;
@@ -314,10 +317,9 @@ void C64::LoadPRG(char *filename)
         start_hi=*prg++;
         start=(start_hi<<8)+start_lo;
 
-        for(int i=0; i<(prg_size-2); i++)
-        {
-            myRAM[start+i]=prg[i];
-        }
+        if (prg_size - 2 > sizeof(myRAM) - start) return;
+        memcpy(myRAM + start, prg, prg_size - 2);
+        snapshotCartReady = true;
     }
 }
 
@@ -465,6 +467,7 @@ int C64::SaveCPUState(FILE *f)
     // ---------------------------------------------------------
     int max_len = lzav_compress_bound(0x10000);
     int comp_len = lzav_compress_default(RAM, CompressBuffer, 0x10000, max_len);
+    if (comp_len <= 0) return 0;
 
     int i = 0;
     i += fwrite(&comp_len,        sizeof(comp_len), 1, f);
@@ -480,30 +483,22 @@ int C64::SaveCPUState(FILE *f)
  *  Load CPU state from snapshot
  */
 
+static bool ReadSnapshotBlock(FILE *f, int &length)
+{
+    return fread(&length, sizeof(length), 1, f) == 1 && length > 0 &&
+           static_cast<size_t>(length) <= sizeof(CompressBuffer) &&
+           fread(CompressBuffer, length, 1, f) == 1;
+}
+
 bool C64::LoadCPUState(FILE *f)
 {
     MOS6510State state;
-
-    int comp_len = 0;
-    int i = 0;
-    i += fread(&comp_len,       sizeof(comp_len), 1, f);
-    i += fread(CompressBuffer,  comp_len,         1, f);
-    i += fread(Color, 0x400, 1, f);
-    i += fread((void*)&state, sizeof(state), 1, f);
-
-    if (i == 4)
-    {
-        // ------------------------------------------------------------------
-        // Decompress the previously compressed RAM and put it back into the
-        // right memory location... this is quite fast all things considered.
-        // ------------------------------------------------------------------
-        (void)lzav_decompress( CompressBuffer, RAM, comp_len, 0x10000 );
-
-        TheCPU->SetState(&state);
-        return true;
-    }
-    else
-    { iprintf("LoadCPUState Failed"); return false;}
+    int comp_len;
+    if (!ReadSnapshotBlock(f, comp_len) || fread(Color, 0x400, 1, f) != 1 ||
+        fread(&state, sizeof(state), 1, f) != 1 ||
+        lzav_decompress(CompressBuffer, RAM, comp_len, 0x10000) != 0x10000) return false;
+    TheCPU->SetState(&state);
+    return true;
 }
 
 
@@ -691,6 +686,7 @@ bool C64::SaveREUState(FILE *f)
         // ---------------------------------------------------------
         int max_len = lzav_compress_bound(256*1024);
         int comp_len = lzav_compress_default(REU_RAM, CompressBuffer, 256*1024, max_len);
+        if (comp_len <= 0) return false;
 
         int i = 0;
         i += fwrite(&comp_len,        sizeof(comp_len), 1, f);
@@ -711,34 +707,13 @@ bool C64::SaveREUState(FILE *f)
 
 bool C64::LoadREUState(FILE *f)
 {
+    if (!myConfig.reuType) return true;
     REUState state;
-
-    if (myConfig.reuType)
-    {
-        int comp_len = 0;
-        int i = 0;
-        i += fread(&comp_len,       sizeof(comp_len), 1, f);
-        i += fread(CompressBuffer,  comp_len,         1, f);
-        i += fread((void*)&state,   sizeof(state),    1, f);
-
-        if (i == 3)
-        {
-            // ---------------------------------------------------------------------
-            // Decompress the previously compressed REU_RAM and put it back into the
-            // right memory location... this is quite fast all things considered.
-            // ---------------------------------------------------------------------
-            (void)lzav_decompress( CompressBuffer, REU_RAM, comp_len, 256*1024 );
-
-            TheREU->SetState(&state);
-            return true;
-        }
-        else
-        { iprintf("LoadREUState Failed"); return false;}
-    }
-    else
-    {
-        return true;
-    }
+    int comp_len;
+    if (!ReadSnapshotBlock(f, comp_len) || fread(&state, sizeof(state), 1, f) != 1 ||
+        lzav_decompress(CompressBuffer, REU_RAM, comp_len, 256*1024) != 256*1024) return false;
+    TheREU->SetState(&state);
+    return true;
 }
 
 
@@ -762,7 +737,8 @@ bool C64::Load1541JobState(FILE *f)
 {
     Job1541State state;
 
-    if (fread((void*)&state, sizeof(state), 1, f) == 1)
+    if (fread(&state, sizeof(state), 1, f) == 1 &&
+        state.current_halftrack < MAX_NUM_HALFTRACKS && state.cycles_per_byte != 0)
     {
         TheJob1541->SetState(&state);
         return true;
@@ -770,8 +746,14 @@ bool C64::Load1541JobState(FILE *f)
 }
 
 
-#define SNAPSHOT_HEADER  "GimliSnapshot"
+#define SNAPSHOT_HEADER  "GimliSnapshot\n"
 #define SNAPSHOT_1541    1
+
+bool C64::HasSnapshotMedia() const
+{
+    if (CartFilename[0]) return snapshotCartReady;
+    return TheDrivePrefs.TrueDrive ? TheJob1541->HasImage() : TheIEC->HasDrive8Image();
+}
 
 /*
  *  Save snapshot (emulation must be paused and in VBlank)
@@ -783,139 +765,78 @@ bool C64::Load1541JobState(FILE *f)
  *  snapshot is loaded into FrodoSC again.
  */
 
-bool C64::SaveSnapshot(char *filename)
+bool C64::SaveSnapshot(const char *filename)
 {
-    FILE *f;
-    uint8 flags;
+    FILE *f = fopen(filename, "wb");
+    if (!f) return false;
 
-    if (strlen(filename) < 5) return false;
-
-    if ((f = fopen(filename, "wb")) == NULL)
-    {
-        //ShowRequester("Unable to open snapshot file", "OK", NULL);
-        return false;
+    const int flags = TheDrivePrefs.TrueDrive ? SNAPSHOT_1541 : 0;
+    bool written = fputs(SNAPSHOT_HEADER, f) != EOF && fputc(SNAPSHOT_VERSION, f) != EOF &&
+                   fputc(flags, f) != EOF && SaveVICState(f) && SaveSIDState(f) && SaveCIAState(f) &&
+                   SaveCPUState(f) == 1 && SaveCARTState(f) && SaveREUState(f) && fputc(0, f) != EOF;
+    if (written && flags) {
+        written = fwrite(TheDrivePrefs.DrivePath[0], sizeof(TheDrivePrefs.DrivePath[0]), 1, f) == 1 &&
+                  Save1541State(f) == 1 && fputc(0, f) != EOF && Save1541JobState(f);
     }
-
-    fprintf(f, "%s%c", SNAPSHOT_HEADER, 10);
-    fputc(SNAPSHOT_VERSION, f); // Version number
-    flags = 0;
-    if (TheDrivePrefs.TrueDrive) flags |= SNAPSHOT_1541;
-    fputc(flags, f);
-    bool bVICSave  = SaveVICState(f);
-    bool bSIDSave  = SaveSIDState(f);
-    bool bCIASave  = SaveCIAState(f);
-    bool bCPUSave  = SaveCPUState(f);
-    bool bCARTSave = SaveCARTState(f);
-    bool bREUSave  = SaveREUState(f);
-    fputc(0, f);        // No delay
-
-    if (TheDrivePrefs.TrueDrive)
-    {
-        fwrite(TheDrivePrefs.DrivePath[0], 256, 1, f);
-        Save1541State(f);
-        fputc(0, f);    // No delay
-        Save1541JobState(f);
-    }
-    fclose(f);
-
-    if (bVICSave && bSIDSave && bCIASave && bCPUSave && bCARTSave && bREUSave) return true;
-    return false;
+    return fclose(f) == 0 && written;
 }
 
-
 /*
- *  Load snapshot (emulation must be paused and in VBlank)
+ *  Load snapshot at a paused foreground boundary. Once component loading
+ *  starts, the native loader changes live state. Recover by resetting on error.
  */
-
-bool C64::LoadSnapshot(char *filename)
+SnapshotLoadResult C64::LoadSnapshot(const char *filename)
 {
-    uint8 delay;
-    FILE *f;
+    FILE *f = fopen(filename, "rb");
+    if (!f) return SnapshotLoadResult::Invalid;
 
-    if ((f = fopen(filename, "rb")) != NULL) {
-        char Header[] = SNAPSHOT_HEADER;
-        char *b = Header, c = 0;
-
-        // For some reason memcmp()/strcmp() and so forth utterly fail here.
-        while (*b > 32) {
-            if ((c = fgetc(f)) != *b++) {
-                b = NULL;
-                break;
-            }
-        }
-        if (b != NULL) {
-            uint8 flags;
-            bool error = false;
-            long vicptr;    // File offset of VIC data
-
-            while (c != 10)
-                c = fgetc(f);   // Shouldn't be necessary
-            if (fgetc(f) != SNAPSHOT_VERSION) {
-                fclose(f);
-                return false;
-            }
-            flags = fgetc(f);
-            vicptr = ftell(f);
-
-            error |= !LoadVICState(f);
-            error |= !LoadSIDState(f);
-            error |= !LoadCIAState(f);
-            error |= !LoadCPUState(f);
-            error |= !LoadCARTState(f);
-            error |= !LoadREUState(f);
-
-            delay = fgetc(f);   // Number of cycles the 6510 is ahead of the previous chips
-            (void)delay;
-
-            if ((flags & SNAPSHOT_1541) != 0)
-            {
-                DrivePrefs *prefs = new DrivePrefs(TheDrivePrefs);
-
-                // First switch on emulation
-                int k=fread(prefs->DrivePath[0], 256, 1, f);
-                if (k==1)
-                {
-                    error |=0;
-                }
-                else
-                {
-                    error |=1;
-                    iprintf("flags & SNAPSHOT_1541\n");
-                }
-                prefs->TrueDrive = true;
-                NewPrefs(prefs);
-                TheDrivePrefs = *prefs;
-                delete prefs;
-
-                // Then read the context
-                error |= !Load1541State(f);
-
-                delay = fgetc(f);   // Number of cycles the 6502 is ahead of the previous chips
-                Load1541JobState(f);
-            } else if (TheDrivePrefs.TrueDrive) {    // No emulation in snapshot, but currently active?
-                DrivePrefs *prefs = new DrivePrefs(TheDrivePrefs);
-                prefs->TrueDrive = false;
-                NewPrefs(prefs);
-                TheDrivePrefs = *prefs;
-                delete prefs;
-            }
-
-            fseek(f, vicptr, SEEK_SET);
-            LoadVICState(f);    // Load VIC data twice in SL (is REALLY necessary sometimes!)
-            fclose(f);
-
-            if (error) {
-                Reset();
-                return false;
-            } else
-                return true;
-        } else {
-            fclose(f);
-            return false;
-        }
-    } else {
-        return false;
+    char header[sizeof(SNAPSHOT_HEADER) - 1];
+    if (fread(header, sizeof(header), 1, f) != 1 ||
+        memcmp(header, SNAPSHOT_HEADER, sizeof(header)) != 0 || fgetc(f) != SNAPSHOT_VERSION) {
+        fclose(f);
+        return SnapshotLoadResult::Invalid;
     }
+    const int flags = fgetc(f);
+    const long vicOffset = ftell(f);
+    if (flags == EOF || (flags & ~SNAPSHOT_1541) || vicOffset < 0) {
+        fclose(f);
+        return SnapshotLoadResult::Invalid;
+    }
+
+    const DrivePrefs originalPrefs(TheDrivePrefs);
+    DrivePrefs prefs(originalPrefs);
+    bool driveChanged = false;
+    bool loaded = LoadVICState(f) && LoadSIDState(f) && LoadCIAState(f) && LoadCPUState(f) &&
+                  LoadCARTState(f) && LoadREUState(f) && fgetc(f) != EOF;
+    if (loaded && (flags & SNAPSHOT_1541)) {
+        loaded = fread(prefs.DrivePath[0], sizeof(prefs.DrivePath[0]), 1, f) == 1 &&
+                 memchr(prefs.DrivePath[0], '\0', sizeof(prefs.DrivePath[0]));
+        if (loaded) {
+            prefs.TrueDrive = true;
+            NewPrefs(&prefs);
+            TheDrivePrefs = prefs;
+            driveChanged = true;
+            loaded = Load1541State(f) && fgetc(f) != EOF && Load1541JobState(f);
+        }
+    } else if (loaded && TheDrivePrefs.TrueDrive) {
+        prefs.TrueDrive = false;
+        NewPrefs(&prefs);
+        TheDrivePrefs = prefs;
+        driveChanged = true;
+    }
+
+    // Preserve the second VIC load required by the native scanline emulator.
+    if (loaded) loaded = fseek(f, vicOffset, SEEK_SET) == 0 && LoadVICState(f);
+    if (fclose(f) != 0) loaded = false;
+    if (loaded) return SnapshotLoadResult::Loaded;
+
+    if (driveChanged) {
+        prefs = originalPrefs;
+        NewPrefs(&prefs);
+        TheDrivePrefs = prefs;
+    }
+    Reset();
+    return SnapshotLoadResult::ResetAfterFailure;
 }
 
 /*
@@ -1421,6 +1342,7 @@ void C64::InsertCart(char *filename)
 
     char errBuffer[40];
     new_cart = Cartridge::FromFile(filename, errBuffer);
+    snapshotCartReady = new_cart != nullptr;
 
     // Swap cartridge object if successful
 	if (new_cart)
@@ -1446,6 +1368,7 @@ void C64::InsertCart(char *filename)
 
 void C64::RemoveCart(void)
 {
+    snapshotCartReady = false;
     extern u8 cart_in;
     delete TheCart;
     TheCart = TheCPU->TheCart = new Cartridge();
@@ -1491,7 +1414,7 @@ void C64::main_loop(void)
         if (have_a_break)
         {
             if (QuitAccepted()) return;
-            ReadMenuKeys();
+            ReadMenuKeys(false);
             if (!QuitAccepted()) swiWaitForVBlank();
             continue;
         }

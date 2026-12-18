@@ -159,6 +159,7 @@ public:
     void NewPrefs(DrivePrefs *prefs);
     void UpdateLEDs(void);
     DiskQuitStatus FlushPendingWrites();
+    bool HasDrive8Image() const;
 
     uint8 Out(uint8 byte, bool eoi);
     uint8 OutATN(uint8 byte);

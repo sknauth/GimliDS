@@ -151,6 +151,8 @@ void LoadFavorites(void);
 void SaveConfig(void);
 void FindConfig(void);
 void GimliDSGameOptions(void);
+class C64;
+u8 MainMenu(C64 *the_c64);
 void check_and_make_sav_directory(void);
 void SetDefaultGameConfig(void);
 void debug_printf(const char * str, ...);

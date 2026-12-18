@@ -8,6 +8,7 @@
 #include "IEC.h"
 #include "1541gcr.h"
 #include "MacroMode.h"
+#include "NativeActions.h"
 #include <libmacro/hotkeys.h>
 #include <libmacro/quit.h>
 
@@ -79,13 +80,13 @@ u32 ReadQuitFilteredKeys(u32 held)
     return quit.Filter(held);
 }
 
-u32 ReadMenuKeys()
+u32 ReadMenuKeys(bool inNativeMenu)
 {
     const u32 held = keysCurrent();
     const u32 pressed = held & ~previousFrontendKeys;
     const u32 keys = ReadQuitFilteredKeys(held);
     if (libmacro::key::QuickMenuPressed(keys, pressed)) {
-        OpenQuickMenu(*gTheC64);
+        OpenQuickMenu(*gTheC64, inNativeMenu);
         previousFrontendKeys = 0;
         return 0;
     }
@@ -93,26 +94,39 @@ u32 ReadMenuKeys()
 }
 
 // Called from the guest input boundary before native keyboard or joystick dispatch.
-__attribute__ ((cold, noinline)) void OpenQuickMenu(C64 &c64)
+__attribute__ ((cold, noinline)) void OpenQuickMenu(C64 &c64, bool inNativeMenu)
 {
     using libmacro::Action;
-    using libmacro::ActionBit;
-    constexpr unsigned available = ActionBit(Action::Resume) | ActionBit(Action::Quit);
-    // GimliDS has these native operations. M3c will connect them to the shared menu.
-    constexpr unsigned supported = available | ActionBit(Action::SaveState) |
-        ActionBit(Action::LoadState) | ActionBit(Action::Reset) | ActionBit(Action::EmulatorMenu);
-
     const bool restoreRunning = !c64.IsPaused();
     if (restoreRunning) c64.Pause();
     auto selected = Action::Resume;
+    bool finished = false;
     do {
+        const auto actions = frontend::QuickMenuActions(c64, inNativeMenu);
         {
             const frontend::Overlay overlay;
-            selected = libmacro::RunQuickMenu(frontend::Ui(), {supported, available}, selected);
+            selected = libmacro::RunQuickMenu(frontend::Ui(), actions, selected);
         }
-        if (selected == Action::Resume) break;
-        RequestQuit(c64);
-    } while (!QuitAccepted());
+        switch (selected) {
+        case Action::Resume:
+            finished = true;
+            break;
+        case Action::Quit:
+            RequestQuit(c64);
+            break;
+        case Action::SaveState:
+        case Action::LoadState:
+            finished = frontend::RunSnapshotAction(c64, selected);
+            break;
+        case Action::Reset:
+            finished = frontend::ConfirmAndReset(c64);
+            break;
+        case Action::EmulatorMenu:
+            frontend::OpenNativeMainMenu(c64);
+            finished = true;
+            break;
+        }
+    } while (!finished && !QuitAccepted());
 
     if (!QuitAccepted() && restoreRunning) c64.Resume();
 }
